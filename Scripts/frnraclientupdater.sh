@@ -6,6 +6,7 @@ set -euo pipefail
 # Commands:
 #   (default)  : update-if-needed (or init if first install)
 #   --init     : force init + download/install
+#   --insecure : skip TLS certificate verification for the private update feed
 #   --status   : show status (no update)
 #   --stop     : disable cron line + kill process
 #   --start    : enable cron line
@@ -78,7 +79,7 @@ die()  { err "$*"; exit 1; }
 header() {
   echo "${C1}${CM}"
   echo "══════════════════════════════════════════════════════════════════════"
-  echo "  FRnRA Client Updater  |  Host: $(hostname)  |  $(date)"
+  echo "  FrnRA Client Updater  |  Host: $(hostname)  |  $(date)"
   echo "══════════════════════════════════════════════════════════════════════"
   echo "${C0}"
   echo "${C1}Server:${C0}       ${SERVER_BASE_URL}"
@@ -546,9 +547,11 @@ preserve_config_into_staging() {
 # update logic
 # -------------------------
 read_remote_sha1() {
-  local sha_file="$1"
-  http_get "$SHA1_URL" "$sha_file"
-  awk '{print $1}' "$sha_file" | tr -d '\r\n'
+  local sha_file="$1" sha
+  http_get "$SHA1_URL" "$sha_file" || return 1
+  sha="$(awk 'NR == 1 {print $1; exit}' "$sha_file" | tr -d '\r')" || return 1
+  [[ "$sha" =~ ^[0-9a-fA-F]{40}$ ]] || return 1
+  printf '%s\n' "${sha,,}"
 }
 
 read_local_sha1() { [[ -f "$LOCAL_SHA1_FILE" ]] && awk '{print $1}' "$LOCAL_SHA1_FILE" | tr -d '\r\n' || echo ""; }
@@ -626,10 +629,7 @@ PY
 
 do_update() {
   local archive_file="${DOWNLOAD_DIR}/${PACKAGE_LATEST_NAME}"
-  local remote_sha_file="${TMP_DIR}/latest.remote.sha1"
-  local remote_sha
-  remote_sha="$(read_remote_sha1 "$remote_sha_file")"
-  [[ -n "$remote_sha" ]] || die "SHA remoto vuoto"
+  local remote_sha="$1"
 
   log "Scarico archivio: ${ARCHIVE_URL}"
   download_archive "$archive_file"
@@ -664,13 +664,12 @@ do_update_if_needed() {
   local remote_sha_file="${TMP_DIR}/latest.remote.sha1"
   local remote_sha local_sha
 
-  remote_sha="$(read_remote_sha1 "$remote_sha_file")"
-  [[ -n "$remote_sha" ]] || die "SHA remoto vuoto"
+  remote_sha="$(read_remote_sha1 "$remote_sha_file")" || die "Impossibile leggere un checksum SHA1 valido dal feed: $SHA1_URL"
   local_sha="$(read_local_sha1)"
 
   if [[ "${FORCE_INIT}" == "true" ]]; then
     log "--init attivo: forzo download e install."
-    do_update
+    do_update "$remote_sha"
     return 0
   fi
 
@@ -680,7 +679,7 @@ do_update_if_needed() {
   fi
 
   log "Aggiornamento necessario. SHA locale='${local_sha:-<none>}' remoto='$remote_sha'"
-  do_update
+  do_update "$remote_sha"
 }
 
 # -------------------------
@@ -688,12 +687,7 @@ do_update_if_needed() {
 # -------------------------
 safe_remote_sha() {
   local tmp="${TMP_DIR}/status.remote.sha1"
-  set +e
-  http_get "$SHA1_URL" "$tmp" >/dev/null 2>&1
-  local rc=$?
-  set -e
-  if [[ $rc -ne 0 ]]; then echo "N/A"; return 0; fi
-  awk '{print $1}' "$tmp" | tr -d '\r\n'
+  read_remote_sha1 "$tmp" 2>/dev/null || echo "N/A"
 }
 
 cmd_status() {
@@ -746,6 +740,7 @@ FORCE_INIT="false"
 for arg in "${@:-}"; do
   case "$arg" in
     --init)   FORCE_INIT="true" ;;
+    --insecure) CURL_INSECURE="true" ;;
     --status) ACTION="status" ;;
     --stop)   ACTION="stop" ;;
     --start)  ACTION="start" ;;
@@ -759,6 +754,9 @@ fi
 
 need_root
 header
+if [[ "$CURL_INSECURE" == "true" && ( "$ACTION" == "update" || "$ACTION" == "status" ) ]]; then
+  warn "Verifica del certificato TLS disattivata per il feed di aggiornamento."
+fi
 ensure_dirs
 
 # cron può servire a tutti i comandi (status/stop/start/update)

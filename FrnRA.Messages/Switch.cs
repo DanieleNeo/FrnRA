@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Primitives;
+﻿using FrnRA.Common;
+using Microsoft.Extensions.Primitives;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -20,7 +21,8 @@ namespace FrnRA.Messages
         public new string unique_id { get => base.unique_id + "_" + type; }
 
         public override string command_topic { get => "frnra/" + base.name + "/" + type + "/set"; }
-        public string state_topic { get => "frnra/" + base.name + "/" + type + "/state"; }
+        // Il sensore Log usa gia' /log/state per il suo payload JSON.
+        public string state_topic => $"frnra/{base.name}/{(type == SensorNames.SwitchLOG.Type ? "logging" : type)}/state";
         public string payload_on { get => "ON"; }
         public string payload_off { get => "OFF"; }
         public string state_on { get => "ON"; }

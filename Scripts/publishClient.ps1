@@ -107,6 +107,10 @@ if (-not $artifactDir)   { $artifactDir   = Join-Path $repoRoot ".artifacts\clie
 if (-not $publishOutDir) { $publishOutDir = Join-Path $artifactDir "publish" }
 
 $destShare     = Resolve-PathFromBase $repoRoot $config.Destination
+$updaterPath   = Join-Path $PSScriptRoot 'frnraclientupdater.sh'
+if (-not (Test-Path -LiteralPath $updaterPath -PathType Leaf)) {
+  throw "Updater non trovato: $updaterPath"
+}
 $configuration = if ($config.Configuration) { $config.Configuration } else { "Release" }
 $runtime       = $config.Runtime
 if ($runtime -notin @('linux-arm', 'linux-arm64', 'linux-x64')) {
@@ -187,6 +191,7 @@ Remove-Item -LiteralPath $tarPath -Force
 # ----------------------------
 $destTgz = Join-Path $destShare (Split-Path -Leaf $tgzPath)
 $destSha = Join-Path $destShare (Split-Path -Leaf $shaPath)
+$destUpdater = Join-Path $destShare (Split-Path -Leaf $updaterPath)
 
 if ($whatIf) {
   Write-Host "[WHATIF] $tgzPath -> $destTgz"
@@ -195,6 +200,7 @@ if ($whatIf) {
     Write-Host "[WHATIF] $tgzPath -> $latestTgz"
     Write-Host "[WHATIF] sha1 -> $latestSha"
   }
+  Write-Host "[WHATIF] $updaterPath -> $destUpdater"
 }
 else {
   Ensure-Dir $destShare
@@ -205,6 +211,9 @@ else {
     Copy-Item -LiteralPath $tgzPath -Destination $latestTgz -Force
     (Write-Sha1Line $tgzPath $latestName) | Set-Content -LiteralPath $latestSha -Encoding ASCII
   }
+
+  Copy-Item -LiteralPath $updaterPath -Destination $destUpdater -Force
+  Write-Host "Updater pubblicato: $destUpdater"
 }
 
 Write-Host "OK - Pubblicato $baseName" -ForegroundColor Green
