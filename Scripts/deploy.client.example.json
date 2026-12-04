@@ -1,0 +1,15 @@
+{
+  "RepoRoot": "..",
+  "ClientProject": "FrnRA.Client\\FrnRA.Client.csproj",
+  "Configuration": "Release",
+  "Runtime": "linux-arm",
+  "SelfContained": false,
+  "PublishOutput": ".artifacts\\client\\publish",
+  "ArtifactDir": ".artifacts\\client",
+  "PackageName": "FrnRA.Client",
+  "VersionTag": "auto",
+  "PublishLatest": true,
+  "SevenZipPath": "",
+  "Destination": ".artifacts\\client-feed",
+  "WhatIf": true
+}

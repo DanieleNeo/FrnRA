@@ -1,0 +1,41 @@
+{
+  "name": "FRN Remote Automation",
+  "version": "1.0.6",
+  "slug": "frn_ra",
+  "url": "https://github.com/DanieleNeo/FrnRA",
+  "description": "Gestisce istanze remote FRN tramite Home Assistant",
+  "arch": [ "amd64", "aarch64", "armv7" ],
+  "startup": "application",
+  "boot": "auto",
+  "map": [ "config:rw", "share:rw" ],
+  "options": {
+    "path": "/config/FRN",
+    "filter": "*.*",
+    "include_subdirectories": true,
+    "debounce_ms": 750,
+    "mqtt": {
+      "host": "",
+      "port": 8883,
+      "use_tls": true,
+      "username": "",
+      "password": "",
+      "clean_session": true,
+      "keepalive_seconds": 30
+    }
+  },
+  "schema": {
+    "path": "str",
+    "filter": "str",
+    "include_subdirectories": "bool",
+    "debounce_ms": "int",
+    "mqtt": {
+      "host": "str",
+      "port": "int",
+      "use_tls": "bool",
+      "username": "str?",
+      "password": "password?",
+      "clean_session": "bool",
+      "keepalive_seconds": "int"
+    }
+  }
+}

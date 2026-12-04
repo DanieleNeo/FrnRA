@@ -1,0 +1,91 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 18
+VisualStudioVersion = 18.12.12412.261 stable
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FrnRA.Server", "FrnRA.Server\FrnRA.Server.csproj", "{A695493B-7504-4A2E-9019-B3FBBA773FFC}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "HA", "HA", "{6C83A596-D32D-B35F-00DD-F0C99B673980}"
+	ProjectSection(SolutionItems) = preProject
+		.dockerignore = .dockerignore
+		addons\frn_ra\config.json = addons\frn_ra\config.json
+		addons\frn_ra\Dockerfile = addons\frn_ra\Dockerfile
+		addons\frn_ra\DOCS.md = addons\frn_ra\DOCS.md
+		README.md = README.md
+		repository.yaml = repository.yaml
+		addons\frn_ra\run.sh = addons\frn_ra\run.sh
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Libs", "Libs", "{9BF88A20-FEF7-4F0C-8307-A6E48435A297}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FrnRA.Common", "FrnRA.Common\FrnRA.Common.csproj", "{058B4D8C-D7EE-4174-A409-6D1D3398E61E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FrnRA.Utils", "FrnRA.Utils\FrnRA.Utils.csproj", "{7E7A8DEF-D0B7-4BFE-936E-2AD0B92750C7}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Lzma", "Lzma\Lzma.csproj", "{BE0E5974-4D85-B7CA-2813-66A8281B5695}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FrnRA.Messages", "FrnRA.Messages\FrnRA.Messages.csproj", "{457D9BF1-E27E-4AC2-AFA8-B3B600BA5408}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FrnRA.Comunication", "FrnRA.Comunication\FrnRA.Comunication.csproj", "{F0184602-DBAE-405E-8FCF-281BE9D1BEDE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FrnRA.Client", "FrnRA.Client\FrnRA.Client.csproj", "{1E99D5EA-470D-442D-81FC-22D1FA3BD2B2}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{99BF586D-717D-45F1-9DD5-7059A2458C40}"
+	ProjectSection(SolutionItems) = preProject
+		Scripts\deploy.client.example.json = Scripts\deploy.client.example.json
+		Scripts\deploy.client.local.json = Scripts\deploy.client.local.json
+		Scripts\frnraclientupdater.sh = Scripts\frnraclientupdater.sh
+		Scripts\publishClient.cmd = Scripts\publishClient.cmd
+		Scripts\publishClient.ps1 = Scripts\publishClient.ps1
+		Scripts\readme.txt = Scripts\readme.txt
+	EndProjectSection
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A695493B-7504-4A2E-9019-B3FBBA773FFC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A695493B-7504-4A2E-9019-B3FBBA773FFC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A695493B-7504-4A2E-9019-B3FBBA773FFC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A695493B-7504-4A2E-9019-B3FBBA773FFC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{058B4D8C-D7EE-4174-A409-6D1D3398E61E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{058B4D8C-D7EE-4174-A409-6D1D3398E61E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{058B4D8C-D7EE-4174-A409-6D1D3398E61E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{058B4D8C-D7EE-4174-A409-6D1D3398E61E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7E7A8DEF-D0B7-4BFE-936E-2AD0B92750C7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7E7A8DEF-D0B7-4BFE-936E-2AD0B92750C7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7E7A8DEF-D0B7-4BFE-936E-2AD0B92750C7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7E7A8DEF-D0B7-4BFE-936E-2AD0B92750C7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BE0E5974-4D85-B7CA-2813-66A8281B5695}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BE0E5974-4D85-B7CA-2813-66A8281B5695}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BE0E5974-4D85-B7CA-2813-66A8281B5695}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BE0E5974-4D85-B7CA-2813-66A8281B5695}.Release|Any CPU.Build.0 = Release|Any CPU
+		{457D9BF1-E27E-4AC2-AFA8-B3B600BA5408}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{457D9BF1-E27E-4AC2-AFA8-B3B600BA5408}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{457D9BF1-E27E-4AC2-AFA8-B3B600BA5408}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{457D9BF1-E27E-4AC2-AFA8-B3B600BA5408}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F0184602-DBAE-405E-8FCF-281BE9D1BEDE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F0184602-DBAE-405E-8FCF-281BE9D1BEDE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F0184602-DBAE-405E-8FCF-281BE9D1BEDE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F0184602-DBAE-405E-8FCF-281BE9D1BEDE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1E99D5EA-470D-442D-81FC-22D1FA3BD2B2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1E99D5EA-470D-442D-81FC-22D1FA3BD2B2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1E99D5EA-470D-442D-81FC-22D1FA3BD2B2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1E99D5EA-470D-442D-81FC-22D1FA3BD2B2}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{058B4D8C-D7EE-4174-A409-6D1D3398E61E} = {9BF88A20-FEF7-4F0C-8307-A6E48435A297}
+		{7E7A8DEF-D0B7-4BFE-936E-2AD0B92750C7} = {9BF88A20-FEF7-4F0C-8307-A6E48435A297}
+		{BE0E5974-4D85-B7CA-2813-66A8281B5695} = {9BF88A20-FEF7-4F0C-8307-A6E48435A297}
+		{457D9BF1-E27E-4AC2-AFA8-B3B600BA5408} = {9BF88A20-FEF7-4F0C-8307-A6E48435A297}
+		{F0184602-DBAE-405E-8FCF-281BE9D1BEDE} = {9BF88A20-FEF7-4F0C-8307-A6E48435A297}
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {AF4FC841-2DB9-48F6-A63D-3B5FD25265C6}
+	EndGlobalSection
+EndGlobal

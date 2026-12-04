@@ -426,4 +426,9 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
-/FrnRA/.artifacts/client
+# FrnRA: pacchetti di deploy e configurazioni della singola macchina
+.artifacts/
+# Include Scripts/deploy.client.local.json e gli override appsettings.Local.json.
+*.[Ll]ocal.json
+# Un'istanza di Visual Studio aperta durante lo spostamento puo' risalvare la vecchia soluzione.
+/FrnRA/app/FrnRA.sln

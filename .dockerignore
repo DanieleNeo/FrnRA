@@ -1,0 +1,18 @@
+# Supervisor usa la radice Git: includi solo server e dipendenze.
+*
+!FrnRA.Server/
+!FrnRA.Common/
+!FrnRA.Comunication/
+!FrnRA.Messages/
+!FrnRA.Utils/
+!Lzma/
+**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+**/*.log
+**/*.pdb
+**/*.user
+**/*.suo
+**/.artifacts/
+**/*.[Ll]ocal.json
