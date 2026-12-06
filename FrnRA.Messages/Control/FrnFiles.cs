@@ -1,4 +1,5 @@
-﻿using FrnRA.Utils;
+﻿using FrnRA.Common;
+using FrnRA.Utils;
 using Microsoft.Extensions.Configuration;
 using System;
 using System.Collections.Generic;
@@ -116,7 +117,7 @@ namespace FrnRA.Messages.Control
             return null;
         }
 
-        public async Task<string> Save(string Folder)
+        public async Task<string> Save(string Folder, FrnClientKind kind)
         {
 
             string ptt = "";
@@ -186,21 +187,33 @@ namespace FrnRA.Messages.Control
 
                     using (var zipArchive = new ZipArchive(new MemoryStream(output.ToArray()), ZipArchiveMode.Read))
                     {
+                        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Folder)) + Path.DirectorySeparatorChar;
                         foreach (var entry in zipArchive.Entries)
                         {
                             var destinationPath = Path.GetFullPath(Path.Combine(Folder, entry.FullName).Replace("\\", "/"));
+                            if (!destinationPath.StartsWith(root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                                throw new InvalidDataException($"File esterno alla cartella di destinazione: {entry.FullName}");
                             var destinationDir = System.IO.Path.GetDirectoryName(destinationPath);
                             if (!Directory.Exists(destinationDir))
                                 Directory.CreateDirectory(destinationDir);
 
-                            var isExecutable = Path.GetFileName(destinationPath).ToLower() == "frnclient";
-                            var isConfigFile = Path.GetFileName(destinationPath).ToLower() == "frnconsole.cfg.unix";
+                            var name = Path.GetFileName(destinationPath);
+                            var isExecutable = kind == FrnClientKind.AlterFrn &&
+                                (name.Equals("FRNClient", StringComparison.OrdinalIgnoreCase) ||
+                                 name.Equals(FrnClientFiles.AlterExecutable, StringComparison.OrdinalIgnoreCase));
+                            var isConfigFile = kind == FrnClientKind.AlterFrn && FrnClientFiles.IsAlterConfig(name);
 
                             if (isExecutable)
-                                destinationPath += "_" + Path.GetFileName(Folder);
+                                destinationPath = Path.Combine(destinationDir, FrnClientFiles.AlterExecutable);
 
                             if (isConfigFile)
                             {
+                                destinationPath = Path.Combine(destinationDir, FrnClientFiles.AlterConfig);
+                                if (FrnClientFiles.IsAlterConfig(name) &&
+                                    !name.Equals(FrnClientFiles.AlterConfig, StringComparison.OrdinalIgnoreCase) &&
+                                    zipArchive.Entries.Any(e => e.FullName.Replace('\\', '/').Equals(
+                                        entry.FullName.Replace('\\', '/')[..^name.Length] + FrnClientFiles.AlterConfig, StringComparison.OrdinalIgnoreCase)))
+                                    continue;
                                 Logger.Log(Logger.eLog.DEBUG, "Modifica e scrittura {0}", destinationPath);
                                 var editor = new FrnIniEditor(entry);
                                 // sistemo e/o imposto il pid file per permettere l'avvio corretto su Linux in caso di più istanze
@@ -217,21 +230,8 @@ namespace FrnRA.Messages.Control
 
                             if (isExecutable)
                             {
-                                using (var process = new Process())
-                                {
-                                    process.StartInfo = new ProcessStartInfo
-                                    {
-                                        FileName = "chmod",
-                                        Arguments = "775 " + destinationPath,
-                                        UseShellExecute = false,
-                                        RedirectStandardOutput = true,
-                                        CreateNoWindow = true
-                                    };
-                                    process.Start();
-                                    process.WaitForExit();
-
-                                    Logger.Log(Logger.eLog.DEBUG, "File {0} impostato come eseguibile", destinationPath);
-                                }
+                                if (!OperatingSystem.IsWindows())
+                                    File.SetUnixFileMode(destinationPath, File.GetUnixFileMode(destinationPath) | UnixFileMode.UserExecute);
                             }
                         }
                     }
@@ -240,6 +240,7 @@ namespace FrnRA.Messages.Control
             catch (Exception e)
             {
                 Logger.Log(Logger.eLog.FATAL, "Errore non gestito durante la decompressione di FRNFiles", e);
+                throw;
             }
             return ptt;
         }

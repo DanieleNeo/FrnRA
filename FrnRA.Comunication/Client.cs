@@ -37,6 +37,7 @@ namespace FrnRA.Comunication
             }
 
             public string Name { get; protected set; }
+            public FrnClientKind Kind { get; set; }
             //public System.Diagnostics.Process Process { get; set; }
             public FrnRuntime Runtime { get; } = new FrnRuntime();
             public CameraConfig CameraConfig { get; set; }
@@ -59,7 +60,7 @@ namespace FrnRA.Comunication
             public ConcurrentBag<Abstract> Devices { get; protected set; } = new();
         }
 
-        public event Action<Messages.Control.ClientNotify> OnControlNotifyReceived;
+        public event Func<Messages.Control.ClientNotify, Task> OnControlNotifyReceived;
         public event Action<Messages.Command> OnCommandReceived;
 
         ClientConfig _ClientConfig;
@@ -114,6 +115,7 @@ namespace FrnRA.Comunication
             {
                 Client = _ClientConfig.Client,
                 status = "online",
+                SupportsFrnNet = true,
                 ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 Retain = true
             };
@@ -200,7 +202,8 @@ namespace FrnRA.Comunication
                                         _instances[instance.Name] = i;
                                     }
 
-                            OnControlNotifyReceived?.Invoke(cmd);
+                            if (OnControlNotifyReceived is { } applyUpdate)
+                                await applyUpdate(cmd);
                         }
                         break;
                     default:

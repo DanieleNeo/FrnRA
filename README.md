@@ -80,6 +80,7 @@ In alternativa, `Scripts\publishClient.cmd utente@host:/percorso/client/ linux-a
 
 ## Configurazioni e Git
 
+- Per scegliere **AlterFRN** o **FrnNet** per ogni istanza, consulta la [configurazione delle istanze FRN](DOCS.md#selezione-del-client-frn-108). Aggiorna il client Armbian prima di attivare FrnNet.
 - Il profilo reale `Scripts\deploy.client.local.json` e gli `appsettings.Local.json` sono ignorati da Git. Gli output `.artifacts`, `bin`, `obj` e `.vs` non vanno versionati.
 - Per avviare da sorgente, usa come directory di lavoro quella del progetto. Il client legge `FrnRA.Client/appsettings.Local.json` se presente; il server può leggere `FrnRA.Server/appsettings.Local.json` con una sezione `Mqtt`. Nell'add-on imposta MQTT dalla UI, non nei sorgenti. I file locali non sono inclusi nei pacchetti o nell'immagine del server.
 - Prima di pubblicare, ruota eventuali credenziali MQTT che erano già in chiaro e aggiornale su Home Assistant e sui nodi Armbian.

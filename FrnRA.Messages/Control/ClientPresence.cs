@@ -12,6 +12,7 @@ namespace FrnRA.Messages.Control
         public long ts { get; set; }
         public string machine { get; set; } = Environment.MachineName;
         public string version { get; set; } = Utils.Common.ApplicationVersion;
+        public bool SupportsFrnNet { get; set; }
 
         public override string Topic => "frnra/control/presence/" + Client;
 

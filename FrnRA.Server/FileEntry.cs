@@ -57,7 +57,7 @@ namespace FrnRA.Server
 
     internal class UpdatedFile : FileEntry
     {
-        public string NewInstanceName { get; set; } = "";
+        public string ClientRequest { get; set; }
         public bool Processed { get; set; } = false;
     }
 }

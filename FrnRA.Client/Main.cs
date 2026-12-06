@@ -27,7 +27,7 @@ namespace FrnRA.Client
         ClientConfig _ClientConfig;
         protected CancellationTokenSource _cts;
         private TaskCompletionSource<bool> _firstStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool _firstBoot = true;
+        private readonly HashSet<string> _initializedInstances = new();
 
         public Main(FrnRA.Comunication.Client mqtt, ClientConfig clientConfig, CancellationTokenSource cts)
         {
@@ -66,88 +66,121 @@ namespace FrnRA.Client
                 }
 
                 Logger.Log(Logger.eLog.INFO, $"Notifica dal server: {msg.Message}");
-                _firstStarted.TrySetResult(true);
-
                 // accoda gli eventi operativi per processarli in un secondo momento
                 _mqtt.Gate.SetNonOperational();
 
-                foreach (var instance in msg.FrnDataList)
+                try
                 {
-                    var updateFrn = instance.Frn != null || instance.Config != null;
-                    var isFrnRunning = _mqtt.Instances[instance.Name].Runtime.Proc != null && !_mqtt.Instances[instance.Name].Runtime.Proc.HasExited; // _mqtt.Instances[instance.Name].Process != null;
-                    var cmdFrn = (Messages.Switch)_mqtt.Instances[instance.Name].GetCommandFromDesc(SensorNames.SwitchFRN.Name);
-                    var status = _mqtt.Instances[instance.Name].GetStateFromDesc(SensorNames.StateFRN);
-
-                    // aggiornamento
-                    status.payload = "In aggiornamento...";
-                    await _mqtt.PublishCommandState(status);
-
-                    if (updateFrn && isFrnRunning)
+                    var anySucceeded = false;
+                    foreach (var instance in msg.FrnDataList)
                     {
-                        Logger.Log(Logger.eLog.INFO, $"Istanza '{instance.Name}' in esecuzione, arresto prima di aggiornare i file");
-                        await StopFrnProcess(cmdFrn);
-                    }
+                        var registered = _mqtt.Instances[instance.Name];
+                        try
+                        {
+                            var destination = Path.Combine(Path.GetTempPath(), instance.Name);
+                            if (!Enum.IsDefined(instance.Kind) || (registered.Kind != instance.Kind && instance.Frn == null))
+                                throw new InvalidDataException($"Aggiornamento senza pacchetto valido per '{instance.Name}'.");
+                            var updateFrn = instance.Frn != null || instance.Config != null;
+                            var isFrnRunning = registered.Runtime.Proc is { HasExited: false };
+                            var cmdFrn = (Messages.Switch)registered.GetCommandFromDesc(SensorNames.SwitchFRN.Name);
+                            var status = registered.GetStateFromDesc(SensorNames.StateFRN);
 
-                    // durante l'aggiornamento disattiva tutti i sensori di istanza
-                    if (updateFrn)
-                        await _mqtt.PublishDeviceAvailability(cmdFrn, "offline");
+                            // aggiornamento
+                            status.payload = "In aggiornamento...";
+                            await _mqtt.PublishCommandState(status);
 
-                    /* Aggiorna i file FRN sul filesystem */
-                    if (instance.Frn != null)
-                    {
-                        Logger.Log(Logger.eLog.INFO, $"Salvataggio FRN Client '{instance.Name}'");
-                        await instance.Frn.Save("/tmp/" + instance.Name);
-                    }
-                    if (instance.Config != null)
-                    {
-                        Logger.Log(Logger.eLog.INFO, $"Salvataggio FRN Config '{instance.Name}'");
-                        _mqtt.Instances[instance.Name].PttConfig = await instance.Config.Save("/tmp");
-                    }
-                    /* fine */
-
-                    // riattiva i sensori di istanza
-                    if (updateFrn)
-                        await _mqtt.PublishDeviceAvailability(cmdFrn, "online");
-
-                    status.payload = "Pronto";
-                    await _mqtt.PublishCommandState(status);
-
-                    if (updateFrn && isFrnRunning)
-                    {
-                        Logger.Log(Logger.eLog.INFO, $"Riattivo '{instance.Name}' in esecuzione prima dell'aggiornamento");
-                        cmdFrn.payload = "ON";
-                        await StartFrnProcess(cmdFrn);
-                    }
-
-                    if (_firstBoot)
-                    {
-                        // se mi trovo in questa fase il client è operativo, quindi imposto lo stato di 
-                        // eventuali sensori non definiti
-                        foreach (var device in _mqtt.Instances[instance.Name].Devices.OfType<IState>())
-                            if (string.IsNullOrEmpty(device.payload))
+                            if (updateFrn && isFrnRunning)
                             {
-                                device.payload = device.DefaultPayload;
-                                await _mqtt.PublishCommandState(device);
+                                Logger.Log(Logger.eLog.INFO, $"Istanza '{instance.Name}' in esecuzione, arresto prima di aggiornare i file");
+                                await StopFrnProcess(cmdFrn);
                             }
 
-                        // inoltre imposto avalaibility dei singoli sensori
-                        foreach (var device in _mqtt.Instances[instance.Name].Devices)
-                            if (device is PhotoCommand || device is PhotoResult || device is Camera)
-                                await _mqtt.PublishDeviceAvailability(device, instance.Camera.Enabled ? "online" : "offline", Comunication.Base.eAvailabilityType.SingleSensor);
-                            else
-                                await _mqtt.PublishDeviceAvailability(device, "online", Comunication.Base.eAvailabilityType.SingleSensor);
+                            // durante l'aggiornamento disattiva tutti i sensori di istanza
+                            if (updateFrn)
+                                await _mqtt.PublishDeviceAvailability(cmdFrn, "offline");
 
+                            /* Aggiorna i file FRN sul filesystem */
+                            if (instance.Frn != null)
+                            {
+                                Logger.Log(Logger.eLog.INFO, $"Installazione {instance.Kind} per '{instance.Name}'");
+                                if (instance.Kind == FrnClientKind.FrnNet)
+                                    await FrnNetPackage.InstallAsync(instance.Frn.Data, destination, _cts.Token);
+                                else
+                                    await instance.Frn.Save(destination, instance.Kind);
+                            }
+                            if (instance.Config != null)
+                            {
+                                Logger.Log(Logger.eLog.INFO, $"Salvataggio FRN Config '{instance.Name}'");
+                                var ptt = await instance.Config.Save(Path.GetTempPath(), instance.Kind);
+                                if (!string.IsNullOrEmpty(ptt))
+                                    registered.PttConfig = ptt;
+                            }
+                            if (updateFrn && instance.Kind == FrnClientKind.FrnNet)
+                            {
+                                var config = Path.Combine(destination, FrnClientFiles.NetConfig);
+                                if (!File.Exists(config))
+                                    throw new FileNotFoundException("Configurazione FrnNet obbligatoria non trovata.", config);
+                                registered.PttConfig = null;
+                            }
+                            registered.Kind = instance.Kind;
+                            registered.CameraConfig = instance.Camera;
+                            /* fine */
+
+                            // riattiva i sensori di istanza
+                            if (updateFrn)
+                                await _mqtt.PublishDeviceAvailability(cmdFrn, "online");
+
+                            status.payload = "Pronto";
+                            await _mqtt.PublishCommandState(status);
+
+                            if (updateFrn && isFrnRunning)
+                            {
+                                Logger.Log(Logger.eLog.INFO, $"Riattivo '{instance.Name}' in esecuzione prima dell'aggiornamento");
+                                cmdFrn.payload = "ON";
+                                await StartFrnProcess(cmdFrn);
+                            }
+
+                            if (_initializedInstances.Add(instance.Name))
+                            {
+                                foreach (var device in registered.Devices.OfType<IState>())
+                                    if (string.IsNullOrEmpty(device.payload))
+                                    {
+                                        device.payload = device.DefaultPayload;
+                                        await _mqtt.PublishCommandState(device);
+                                    }
+
+                                // inoltre imposto avalaibility dei singoli sensori
+                                foreach (var device in registered.Devices)
+                                    if (device is PhotoCommand || device is PhotoResult || device is Camera)
+                                        await _mqtt.PublishDeviceAvailability(device, instance.Camera?.Enabled == true ? "online" : "offline", Comunication.Base.eAvailabilityType.SingleSensor);
+                                    else
+                                        await _mqtt.PublishDeviceAvailability(device, "online", Comunication.Base.eAvailabilityType.SingleSensor);
+
+                            }
+                            await _mqtt.PublishDeviceAvailability(registered.GetCommandFromDesc(SensorNames.SwitchPTT.Name),
+                                registered.Kind == FrnClientKind.AlterFrn && registered.Runtime.Proc is not { HasExited: false } ? "online" : "offline",
+                                Comunication.Base.eAvailabilityType.SingleSensor);
+                            anySucceeded = true;
+                        }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                        {
+                            Logger.Log(Logger.eLog.ERROR, $"Aggiornamento FRN non completato per '{instance.Name}'.", ex);
+                            var failedState = registered.GetStateFromDesc(SensorNames.StateFRN);
+                            failedState.payload = "Errore aggiornamento";
+                            await _mqtt.PublishCommandState(failedState);
+                        }
+                    }
+
+                    if (anySucceeded && !_firstStarted.Task.IsCompleted)
+                    {
+                        await SendStartedState(true);
+                        _firstStarted.TrySetResult(true);
                     }
                 }
-
-                if (_firstBoot)
+                finally
                 {
-                    _firstBoot = false;
-                    await SendStartedState(true);
+                    _mqtt.Gate.SetOperational();
                 }
-
-                // scoda gli eventi operativi e imposta il processo in realtime
-                _mqtt.Gate.SetOperational();
 
             };
 
@@ -370,6 +403,7 @@ namespace FrnRA.Client
                     await RunShellScriptAsync(window, script);
                 }
 
+                var destination = Path.Combine(Path.GetTempPath(), instance.Name);
                 var process = new Process();
                 process.StartInfo = new ProcessStartInfo
                 {
@@ -379,14 +413,26 @@ namespace FrnRA.Client
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
 #else
-                    FileName = "/tmp/" + instance.Name + "/FRNClient_" + instance.Name,
-                    Arguments = "debug /tmp/" + instance.Name + "/frnconsole.cfg.unix",
+                    FileName = Path.Combine(destination, instance.Kind == FrnClientKind.FrnNet ? "frn.sh" : FrnClientFiles.AlterExecutable),
+                    WorkingDirectory = destination,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true
 #endif
                 };
+#if !TEST
+                if (instance.Kind == FrnClientKind.FrnNet)
+                {
+                    foreach (var argument in new[] { "gateway", FrnClientFiles.NetConfig, "--hardware", "--allow-remote" })
+                        process.StartInfo.ArgumentList.Add(argument);
+                }
+                else
+                {
+                    process.StartInfo.ArgumentList.Add("debug");
+                    process.StartInfo.ArgumentList.Add(Path.Combine(destination, FrnClientFiles.AlterConfig));
+                }
+#endif
                 process.EnableRaisingEvents = true;
 
                 // Handler SINCRONI (no async void)
@@ -427,7 +473,7 @@ namespace FrnRA.Client
                 try { await _mqtt.PublishCommandState(command).ConfigureAwait(false); } catch { }
 
                 // Riabilito PTT (best effort)
-                try { await _mqtt.PublishDeviceAvailability(pttcmd, "online", Comunication.Base.eAvailabilityType.SingleSensor).ConfigureAwait(false); } catch { }
+                try { await _mqtt.PublishDeviceAvailability(pttcmd, instance.Kind == FrnClientKind.AlterFrn ? "online" : "offline", Comunication.Base.eAvailabilityType.SingleSensor).ConfigureAwait(false); } catch { }
             }
             finally
             {
@@ -456,7 +502,7 @@ namespace FrnRA.Client
                     await _mqtt.PublishCommandState(command).ConfigureAwait(false);
 
                     // Riabilito PTT
-                    try { await _mqtt.PublishDeviceAvailability(pttcmd, "online", Comunication.Base.eAvailabilityType.SingleSensor).ConfigureAwait(false); } catch { }
+                    try { await _mqtt.PublishDeviceAvailability(pttcmd, instance.Kind == FrnClientKind.AlterFrn ? "online" : "offline", Comunication.Base.eAvailabilityType.SingleSensor).ConfigureAwait(false); } catch { }
                     return;
                 }
 
@@ -614,7 +660,7 @@ namespace FrnRA.Client
                     rt.Stopping = false;
 
                 // Riabilito PTT
-                try { await _mqtt.PublishDeviceAvailability(pttcmd, "online", Comunication.Base.eAvailabilityType.SingleSensor).ConfigureAwait(false); } catch { }
+                try { await _mqtt.PublishDeviceAvailability(pttcmd, instance.Kind == FrnClientKind.AlterFrn ? "online" : "offline", Comunication.Base.eAvailabilityType.SingleSensor).ConfigureAwait(false); } catch { }
 
                 await _mqtt.PublishCommandState(status).ConfigureAwait(false);
                 await _mqtt.PublishCommandState(command).ConfigureAwait(false);
@@ -1033,6 +1079,14 @@ namespace FrnRA.Client
 
             var instance = _mqtt.Instances[command.BaseName];
             var switchFRN = instance.GetCommandFromDesc(SensorNames.SwitchFRN.Name);
+
+            if (string.IsNullOrEmpty(instance.PttConfig))
+            {
+                Logger.Log(Logger.eLog.WARNING, $"Test PTT non disponibile per '{instance.Name}': nessuna configurazione PTT compatibile.");
+                command.payload = "OFF";
+                await _mqtt.PublishCommandState(command);
+                return;
+            }
 
             try
             {

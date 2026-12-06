@@ -18,6 +18,7 @@ namespace FrnRA.Comunication
             public string ClientId { get; set; } = "";
             public string Status { get; set; } = "offline";
             public long Timestamp { get; set; }
+            public bool SupportsFrnNet { get; set; }
         }
 
         public event Action<string> OnClientConnected;
@@ -46,6 +47,9 @@ namespace FrnRA.Comunication
         }
 
         public Task<bool> RemoveDiscoveryConfig(string topic) => Publish(topic, "", true);
+
+        public bool SupportsFrnNet(string clientId) =>
+            _states.TryGetValue(clientId, out var state) && state.SupportsFrnNet;
 
         public IReadOnlyList<string> GetOnlineClients()
         {
@@ -91,7 +95,8 @@ namespace FrnRA.Comunication
                             {
                                 ClientId = clientId,
                                 Status = presence.status,
-                                Timestamp = presence.ts
+                                Timestamp = presence.ts,
+                                SupportsFrnNet = presence.SupportsFrnNet
                             };
 
                             _states[clientId] = state;

@@ -53,7 +53,7 @@ namespace FrnRA.Server
             await CreateNodesList();
             _mqtt.OnBrokerConnected += PublishDiscovery;
             _mqtt.OnClientConnectionStateChanged += OnClientConnectionStateChanged;
-            _mqtt.OnClientConnected += async (client) => await SendUpdateToClient(client);
+            _mqtt.OnClientConnected += client => _ch.Writer.TryWrite(new UpdatedFile { ClientRequest = client });
 
             /*
              *  Mi connetto al broker MQTT
@@ -67,7 +67,7 @@ namespace FrnRA.Server
                 return;
             }
 
-            using var watcher = new FileSystemWatcher(_opt.path, _opt.filter)
+            using var watcher = new FileSystemWatcher(Path.Combine(_opt.path, "instances"))
             {
                 IncludeSubdirectories = _opt.include_subdirectories,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime | NotifyFilters.DirectoryName
@@ -83,7 +83,7 @@ namespace FrnRA.Server
                 var ex = e.GetException();
                 Logger.Log(Logger.eLog.ERROR, $"[WATCHER ERROR] {ex?.GetType().Name}: {ex?.Message}");
 
-                _ = CreateNodesList();
+                _ch.Writer.TryWrite(new UpdatedFile { Path = "" });
             };
             watcher.EnableRaisingEvents = true;
 
@@ -130,33 +130,32 @@ namespace FrnRA.Server
 
                     Logger.Log(Logger.eLog.INFO, $"[BATCH] {pending.Count} eventi da eseguire");
 
+                    var clientRequests = pending.Where(entry => entry.ClientRequest != null)
+                        .Select(entry => entry.ClientRequest).ToHashSet();
+                    pending.RemoveAll(entry => entry.ClientRequest != null);
+
+                    if (pending.Any(entry => string.IsNullOrEmpty(Path.GetDirectoryName(entry.Path)) || IsRootInstanceFile(entry.Path, "frn.yaml") ||
+                        (entry.Info == FileEntry.eFileChange.Removed && IsRootInstanceFile(entry.Path, FrnClientFiles.NetConfig) &&
+                         _instances.Any(node => node.Kind == FrnClientKind.FrnNet && node.IsPathInNodeDomain(entry.Path)))))
+                        await CreateNodesList();
+
                     foreach (var entry in pending)
                     {
-
-                        var nodo = _instances.Where(n => n.Name == entry.Path).FirstOrDefault();
-                        if (nodo != null)
+                        if (string.IsNullOrEmpty(Path.GetDirectoryName(entry.Path)) || IsRootInstanceFile(entry.Path, "frn.yaml"))
                         {
-                            nodo.Name = entry.NewInstanceName;
-                            Logger.Log(Logger.eLog.DEBUG, $"Nome del nodo {nodo.Name} aggiornato");
                             entry.Processed = true;
                             continue;
                         }
 
-                        nodo = _instances.Where(n => n.UrlFile == entry.Path).FirstOrDefault();
+                        var nodo = _instances.FirstOrDefault(n => n.IsPathInNodeDomain(entry.Path));
                         if (nodo != null)
                         {
-                            var config = Utils.Common.GetNodeConfig(Path.Combine(_opt.path, "instances", entry.Path));
-                            nodo.URL = config.Url;
-                            nodo.Client = config.Client;
-                            nodo.Camera = config.Camera;
-                            Logger.Log(Logger.eLog.DEBUG, $"Configurazione del {nodo.Name} aggiornata");
-                            entry.Processed = true;
-                            continue;
-                        }
+                            if (!IsManagedFile(nodo.Kind, entry.Path))
+                            {
+                                entry.Processed = true;
+                                continue;
+                            }
 
-                        nodo = _instances.Where(n => n.Files.Select(i => i.Path).Contains(entry.Path) || n.IsPathInNodeDomain(entry.Path)).FirstOrDefault();
-                        if (nodo != null)
-                        {
                             try
                             {
 
@@ -169,7 +168,7 @@ namespace FrnRA.Server
 
                                 switch (entry.Info)
                                 {
-                                    case FileEntry.eFileChange.Added:
+                                    case FileEntry.eFileChange.Added when !nodo.Files.Any(f => f.Path == entry.Path):
 
                                         Logger.Log(Logger.eLog.DEBUG, $"ADD {entry.Path}");
                                         nodo.Files.Add(new FileEntry
@@ -179,6 +178,7 @@ namespace FrnRA.Server
                                         });
                                         break;
 
+                                    case FileEntry.eFileChange.Added:
                                     case FileEntry.eFileChange.Modified:
 
                                         var fileToUpdate = nodo.Files.Where(f => f.Path == entry.Path).FirstOrDefault();
@@ -230,6 +230,9 @@ namespace FrnRA.Server
 
                     // scatenare eventuali azioni successive qui
 
+                    foreach (var client in clientRequests)
+                        await SendUpdateToClient(client);
+
                     foreach (var instance in _instances.Where(i => i.UpdateState != FrnInstance.eUpdateSate.NoChange).ToList())
                     {
 
@@ -276,12 +279,12 @@ namespace FrnRA.Server
                             Logger.Log(Logger.eLog.INFO, $"La camera del nodo {instance.Name}");
 
                             // azioni qui
+                            delta = !sendUpdate || delta;
                             sendUpdate = true;
-                            delta = true;
 
                             //instance.UpdateState &= ~eUpdateSate.Camera;
                         }
-                        if (sendUpdate)
+                        if (sendUpdate && !clientRequests.Contains(client))
                             await SendUpdateToClient(client, instance.Name, delta);
                     }
                 }
@@ -349,32 +352,24 @@ namespace FrnRA.Server
                 return;
             }
 
-            var path = fullPath.Replace(Path.Combine(_opt.path, "instances"), "");
-            if (path == "")
+            var path = ParseNodeFileName(fullPath);
+            if (path == ".")
             {
                 // ignoro path radice
                 return;
             }
-            path = path.Substring(1);
-            bool isInstanceName = false;
-
-            if (Directory.Exists(fullPath))
-            {
-                if (path.Split(Path.DirectorySeparatorChar).Count() == 1)
-                    isInstanceName = true;
-                else
-                    // non è la cartella che identifica il nome dell'istanza, quindi ignoro
-                    return;
-            }
+            var fileName = Path.GetFileName(path);
+            if (kind == "CHANGED" && !IsRootInstanceFile(path, "frn.yaml") &&
+                !FrnClientFiles.IsAlterConfig(fileName) && !FrnClientFiles.IsNetConfig(fileName) &&
+                !System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(_opt.filter, Path.GetFileName(path), ignoreCase: true))
+                return;
+            if (Directory.Exists(fullPath) && !string.IsNullOrEmpty(Path.GetDirectoryName(path)))
+                return;
 
             Logger.Log(Logger.eLog.DEBUG, $"Enqueue: {kind} - {path}");
 
             if (oldName != null)
-            {
-                oldName = oldName.Replace(Path.Combine("instances"), "");
-                if (oldName != "")
-                    oldName = oldName.Substring(1);
-            }
+                oldName = ParseNodeFileName(oldName);
 
             switch (kind)
             {
@@ -403,29 +398,16 @@ namespace FrnRA.Server
                     break;
 
                 case "RENAMED":
-
-                    if (isInstanceName)
+                    _ch.Writer.TryWrite(new UpdatedFile
                     {
-                        _ch.Writer.TryWrite(new UpdatedFile
-                        {
-                            Path = oldName,
-                            NewInstanceName = path,
-                            Info = FileEntry.eFileChange.Modified
-                        });
-                    }
-                    else
+                        Path = oldName,
+                        Info = FileEntry.eFileChange.Removed
+                    });
+                    _ch.Writer.TryWrite(new UpdatedFile
                     {
-                        _ch.Writer.TryWrite(new UpdatedFile
-                        {
-                            Path = oldName,
-                            Info = FileEntry.eFileChange.Removed
-                        });
-                        _ch.Writer.TryWrite(new UpdatedFile
-                        {
-                            Path = path,
-                            Info = FileEntry.eFileChange.Added
-                        });
-                    }
+                        Path = path,
+                        Info = FileEntry.eFileChange.Added
+                    });
                     break;
             }
         }
@@ -457,43 +439,62 @@ namespace FrnRA.Server
                 var nodeName = Path.GetFileName(nodePath);
                 Logger.Log(Logger.eLog.DEBUG, $"Inizializzazione nodo: {nodeName}");
 
-                if (!File.Exists(Path.Combine(nodePath, "frn.yaml")))
+                var urlFile = Path.Combine(nodePath, "frn.yaml");
+                var node = _instances.Where(n => n.Name == nodeName).FirstOrDefault();
+                var config = File.Exists(urlFile) ? Utils.Common.GetNodeConfig(urlFile) : null;
+                (FrnClientKind Kind, string Url) package;
+                try
                 {
-                    Logger.Log(Logger.eLog.ERROR, $"URL AlterFRN non specificato per il nodo: {nodeName}");
+                    package = (config ?? throw new FormatException("frn.yaml assente o non valido.")).GetActivePackage();
+                }
+                catch (FormatException ex)
+                {
+                    Logger.Log(Logger.eLog.ERROR, $"Istanza '{nodeName}' ignorata: {ex.Message}");
+                    if (node != null)
+                        lock (_instancesLock)
+                        {
+                            _instances.Remove(node);
+                            _removedDiscoveryTopics.UnionWith(node.Devices.Select(device => device.DiscoveryTopic));
+                        }
                     continue;
                 }
 
-                var urlFile = Path.Combine(nodePath, "frn.yaml");
-                var config = Utils.Common.GetNodeConfig(urlFile);
-                var nodeFiles = Directory.GetFiles(nodePath, "*.*", SearchOption.AllDirectories).Select(f => ParseNodeFileName(f)).Where(f => Path.GetFileName(f).ToLower() != "frn.yaml").ToList();
-
-                var node = _instances.Where(n => n.Name == nodeName).FirstOrDefault();
+                var nodeFiles = Directory.GetFiles(nodePath, "*", SearchOption.AllDirectories)
+                    .Select(ParseNodeFileName).Where(f => IsManagedFile(package.Kind, f)).ToList();
+                if (package.Kind == FrnClientKind.FrnNet && !File.Exists(Path.Combine(nodePath, FrnClientFiles.NetConfig)))
+                {
+                    Logger.Log(Logger.eLog.ERROR, $"Istanza '{nodeName}' ignorata: manca {FrnClientFiles.NetConfig}.");
+                    if (node != null)
+                        lock (_instancesLock)
+                        {
+                            _instances.Remove(node);
+                            _removedDiscoveryTopics.UnionWith(node.Devices.Select(device => device.DiscoveryTopic));
+                        }
+                    continue;
+                }
                 if (node != null)
                 {
                     // nodo esistente
 
                     Logger.Log(Logger.eLog.DEBUG, $"Nodo {nodeName} già esistente, lo aggiorno");
                     node.Client = config.Client;
-                    node.URL = config.Url;
+                    var changedPackage = node.Kind != package.Kind || node.URL != package.Url;
+                    node.Kind = package.Kind;
+                    node.URL = package.Url;
                     node.Camera = config.Camera;
-                    //node.Files = nodeFiles;
-                    if (node.UpdateState.HasFlag(FrnInstance.eUpdateSate.Url))
-                    {
-                        // scarico AlterFRN aggiornato
-                        GetAlterFRN(config.Url, false);
-                    }
+                    if (changedPackage)
+                        node.Files = new ItemSyncObservableCollection<FileEntry>(nodeFiles.Select(f => new FileEntry { Path = f }).ToList());
                 }
                 else
                 {
                     // nuovo nodo
 
-                    GetAlterFRN(config.Url, false);
-
                     var files = new List<FileEntry>();
                     foreach (var f in nodeFiles)
                         files.Add(new FileEntry { Path = f });
 
-                    node = new FrnInstance(nodeName, config.Client, config.Url, config.Camera, ParseNodeFileName(urlFile), files);
+                    node = new FrnInstance(nodeName, config.Client, package.Url, package.Kind, config.Camera, ParseNodeFileName(urlFile), files);
+                    node.UpdateState = FrnInstance.eUpdateSate.Url;
 
                     node.Devices.Add(new Switch(nodeName, SensorNames.SwitchFRN.Name, SensorNames.SwitchFRN.Type));
                     node.Devices.Add(new Switch(nodeName, SensorNames.SwitchLOG.Name, SensorNames.SwitchLOG.Type));
@@ -515,48 +516,56 @@ namespace FrnRA.Server
                 await PublishDiscovery();
         }
 
-        string ParseNodeFileName(string file)
+        string ParseNodeFileName(string file) => Path.GetRelativePath(Path.Combine(_opt.path, "instances"), file);
+
+        private static bool IsRootInstanceFile(string path, string name) => path != null &&
+            string.Equals(Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase) &&
+            Path.GetDirectoryName(path) is { Length: > 0 } directory &&
+            string.IsNullOrEmpty(Path.GetDirectoryName(directory));
+
+        private static bool IsManagedFile(FrnClientKind kind, string path)
         {
-            var tmp = file.Replace(Path.Combine(_opt.path, "instances"), "");
-            if (tmp != null)
-                tmp = tmp.Substring(1);
-            return tmp;
+            var name = Path.GetFileName(path);
+            return !IsRootInstanceFile(path, "frn.yaml") &&
+                (!FrnClientFiles.IsAlterConfig(name) || kind == FrnClientKind.AlterFrn) &&
+                (!FrnClientFiles.IsNetConfig(name) || kind == FrnClientKind.FrnNet);
         }
 
-        byte[] GetAlterFRN(string Url, bool ReturnData = true)
+        private static readonly HttpClient PackageHttpClient = new();
+        private readonly SemaphoreSlim _packageCacheLock = new(1, 1);
+
+        async Task<byte[]> GetPackage(FrnClientKind kind, string url)
         {
-            var cacheFile = Path.Combine(_cachePath, Path.GetFileNameWithoutExtension(Url) + ".lzma");
-            if (File.Exists(cacheFile))
+            var cacheDirectory = Path.Combine(_cachePath, kind == FrnClientKind.FrnNet ? "frnnet" : "alterfrn");
+            var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(url)));
+            var cacheFile = Path.Combine(cacheDirectory, key + ".lzma");
+            await _packageCacheLock.WaitAsync(_cts.Token);
+            try
             {
-                Logger.Log(Logger.eLog.DEBUG, $"Recupero AlterFRN da cache: {cacheFile}");
-                return (ReturnData) ? File.ReadAllBytes(cacheFile) : null;
+                if (File.Exists(cacheFile))
+                    return await File.ReadAllBytesAsync(cacheFile, _cts.Token);
+
+                // La cache AlterFRN preesistente resta utilizzabile durante la migrazione.
+                var legacyName = Path.GetFileNameWithoutExtension(new Uri(url).AbsolutePath);
+                var legacyFile = Path.Combine(_cachePath, legacyName + ".lzma");
+                if (kind == FrnClientKind.AlterFrn && !string.IsNullOrEmpty(legacyName) && File.Exists(legacyFile))
+                    return await File.ReadAllBytesAsync(legacyFile, _cts.Token);
+
+                Logger.Log(Logger.eLog.INFO, $"Download pacchetto {kind} non presente in cache ({legacyName}).");
+                var data = await PackageHttpClient.GetByteArrayAsync(url, _cts.Token);
+                if (kind == FrnClientKind.AlterFrn)
+                    data = Utils.Common.ConvertTgzToZip(data, System.IO.Compression.CompressionLevel.NoCompression);
+                var compressed = LZMA.Encode(data, out var error);
+                if (compressed == null)
+                    throw new InvalidDataException($"Compressione LZMA non riuscita: {error}");
+
+                Directory.CreateDirectory(cacheDirectory);
+                await File.WriteAllBytesAsync(cacheFile, compressed, _cts.Token);
+                return compressed;
             }
-            using (var client = new HttpClient())
+            finally
             {
-                try
-                {
-                    Logger.Log(Logger.eLog.DEBUG, $"AlterFRN non presente in cache, lo scarico: {cacheFile}");
-                    var data = Utils.Common.ConvertTgzToZip(client.GetByteArrayAsync(Url).Result, System.IO.Compression.CompressionLevel.NoCompression);
-
-                    Logger.Log(Logger.eLog.DEBUG, $"Compressione in LZMA: {cacheFile}");
-                    string msg = "";
-                    data = LZMA.Encode(data, out msg);
-                    if (data == null)
-                    {
-                        Logger.Log(Logger.eLog.ERROR, $"Errore durante la compressione LZMA di AlterFRN: {msg}");
-                        return null;
-                    }
-
-                    // scrivo in cache
-                    File.WriteAllBytes(cacheFile, data);
-
-                    return (ReturnData) ? data : null;
-                }
-                catch (Exception ex)
-                {
-                    Logger.Log(Logger.eLog.ERROR, $"Errore durante il download di AlterFRN da {Url}: {ex.Message}");
-                    return null;
-                }
+                _packageCacheLock.Release();
             }
         }
 
@@ -593,36 +602,82 @@ namespace FrnRA.Server
 
             foreach (var instance in instances)
             {
+                if (instance.Kind == FrnClientKind.FrnNet && !_mqtt.SupportsFrnNet(Client))
+                {
+                    Logger.Log(Logger.eLog.WARNING, $"Aggiornare il client FrnRA '{Client}' prima di distribuire FrnNet per '{instance.Name}'.");
+                    continue;
+                }
+
+                byte[] package = null;
+                if (!delta)
+                {
+                    try
+                    {
+                        package = await GetPackage(instance.Kind, instance.URL);
+                    }
+                    catch (Exception ex) when (ex is IOException or HttpRequestException || ex is OperationCanceledException && !_cts.IsCancellationRequested)
+                    {
+                        Logger.Log(Logger.eLog.ERROR, $"Pacchetto {instance.Kind} non disponibile per '{instance.Name}'.", ex);
+                        continue;
+                    }
+                }
+
+                var files = instance.Files.Where(i => !delta || i.Info is FileEntry.eFileChange.Added or FileEntry.eFileChange.Modified)
+                    .Select(i => i.Path).ToArray();
+                var config = files.Length == 0 ? null : await Messages.Control.FrnFiles.Create(Path.Combine(_opt.path, "instances"), files,
+                    delta ? Messages.Control.FrnFiles.eCompressionMode.LZMA : Messages.Control.FrnFiles.eCompressionMode.DEFLATE);
+                if (files.Length != 0 && config == null)
+                    continue;
+
                 notify.FrnDataList.Add(new Messages.Control.FrnData()
                 {
                     Name = instance.Name,
+                    Kind = instance.Kind,
                     Camera = instance.Camera,
-                    // invio AlterFRN compresso in LZMA
                     Frn = (delta) ? null : new Messages.Control.FrnFiles()
                     {
-                        Data = GetAlterFRN(instance.URL),
+                        Data = package,
                         CompressionMode = Messages.Control.FrnFiles.eCompressionMode.LZMA
                     },
-                    // invio configurazione di istanza
-                    Config = (delta) ?
-                        // vengono inviati i soli files modificati
-                        await Messages.Control.FrnFiles.Create(Path.Combine(_opt.path, "instances"), instance.Files
-                        .Where(i => i.Info == FileEntry.eFileChange.Added || i.Info == FileEntry.eFileChange.Modified)
-                        .Select(i => i.Path).ToArray(), Messages.Control.FrnFiles.eCompressionMode.LZMA) :
-                        // viene inviato tutto
-                        await Messages.Control.FrnFiles.Create(Path.Combine(_opt.path, "instances"), instance.Files
-                        .Select(i => i.Path).ToArray(), Messages.Control.FrnFiles.eCompressionMode.DEFLATE)
+                    Config = config
 
                 });
+            }
 
-                // azzero lo stato di aggiornamento dei file
+            // Il filesystem può cambiare durante il download o la compressione.
+            var ready = instances.ToDictionary(instance => instance.Name);
+            notify.FrnDataList.RemoveAll(data => !IsPackageStillActive(ready[data.Name]));
+            if (notify.FrnDataList.Count == 0)
+                return;
+            await _mqtt.PublishControlCommand(notify);
+
+            foreach (var data in notify.FrnDataList)
+            {
+                var instance = ready[data.Name];
                 instance.ClearState();
                 foreach (var file in instance.Files)
                     file.Info = FileEntry.eFileChange.NoChange;
             }
 
-            // invia il comando
-            await _mqtt.PublishControlCommand(notify);
+        }
+
+        private bool IsPackageStillActive(FrnInstance instance)
+        {
+            var path = Path.Combine(_opt.path, "instances", instance.Name);
+            var config = Utils.Common.GetNodeConfig(Path.Combine(path, "frn.yaml"));
+            try
+            {
+                if (config != null && (string.IsNullOrEmpty(config.Client) ? instance.Name : config.Client) == instance.Client &&
+                    config.GetActivePackage() == (instance.Kind, instance.URL) &&
+                    (instance.Kind != FrnClientKind.FrnNet || File.Exists(Path.Combine(path, FrnClientFiles.NetConfig))))
+                    return true;
+            }
+            catch (FormatException ex)
+            {
+                Logger.Log(Logger.eLog.WARNING, $"Configurazione non valida per '{instance.Name}': {ex.Message}");
+            }
+            Logger.Log(Logger.eLog.INFO, $"Configurazione di '{instance.Name}' cambiata: aggiornamento non inviato.");
+            return false;
         }
     }
 }

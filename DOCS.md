@@ -15,3 +15,26 @@ Al riavvio di Home Assistant, il server recupera la presenza MQTT dei client anc
 ## Aggiornamento alla 1.0.7: switch Logging
 
 Aggiorna sia l'add-on sia il client Armbian. Lo switch **Logging** ora riceve `ON` e `OFF` su `frnra/<istanza>/logging/state`, mentre il sensore **Log** continua a ricevere il JSON su `frnra/<istanza>/log/state`. L'ID dell'entità e il topic di comando `frnra/<istanza>/log/set` non cambiano: non serve ricreare lo switch in Home Assistant.
+
+## Selezione del client FRN (1.0.8)
+
+In `FRN/instances/<istanza>/frn.yaml` puoi dichiarare entrambi i client con i rispettivi URL, ma devi abilitarne esattamente uno. In questo esempio è attivo FrnNet:
+
+```yaml
+alterfrn:
+	enabled: false
+  url: "https://alterfrn.ucoz.ru/C7834/AFRNClient.Linux-armv7.r7834.tgz"
+frnnet:
+	enabled: true
+  url: "https://example.org/Frn.Net-linux-arm.tar.gz"
+camera:
+  enabled: false
+  device: "/dev/video0"
+  width: 1280
+  height: 720
+```
+
+- **AlterFRN:** rinomina `frnconsole.cfg.unix` in `alterfrn.config`. Per migrare senza interrompere le istanze, il vecchio nome è ancora accettato e il vecchio `url` al primo livello seleziona AlterFRN se non ci sono sezioni `alterfrn` o `frnnet`.
+- **FrnNet:** aggiorna prima il client FrnRA su Armbian. Salva il YAML operativo di FrnNet come `frnnet.yaml` accanto al manifesto `frn.yaml` dell'istanza. Il file mantiene lo stesso nome sul nodo, che esegue `frn.sh gateway frnnet.yaml --hardware --allow-remote`. Il pacchetto deve contenere `install-frn.sh` alla radice; usa solo artefatti fidati perché lo script viene eseguito sul nodo. Il test PTT di Home Assistant resta disponibile solo per AlterFRN finché non viene definita la mappatura FrnNet.
+- Le modifiche alla configurazione del client inattivo sono ignorate; i file comuni continuano a essere distribuiti. Se nessun client o entrambi sono abilitati esplicitamente, il server non distribuisce aggiornamenti per quell'istanza. Il blocco non arresta un processo già in esecuzione sul nodo.
+- I pacchetti in cache sono separati per client e URL, sotto `FRN/cache/alterfrn` e `FRN/cache/frnnet`. Non vengono rimossi automaticamente: per distribuire un nuovo pacchetto usa di preferenza un URL versionato oppure cancella a mano la voce corrispondente.
