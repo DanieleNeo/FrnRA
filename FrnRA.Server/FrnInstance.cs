@@ -23,12 +23,13 @@ namespace FrnRA.Server
             Camera = 1 << 4
         }
 
-        public FrnInstance(string name, string client, string url, FrnClientKind kind, CameraConfig camera, string urlFile, List<FileEntry> files)
+        public FrnInstance(string name, string client, string url, FrnClientKind kind, bool insecureTls, CameraConfig camera, string urlFile, List<FileEntry> files)
         {
             _Name = name;
             _Client = client;
             _Url = url;
             _Kind = kind;
+            _InsecureTls = insecureTls;
             _Camera = camera;
             _Files = new ItemSyncObservableCollection<FileEntry>(files);
             UrlFile = urlFile;
@@ -43,6 +44,7 @@ namespace FrnRA.Server
         string _Client = "";
         string _Url = "";
         FrnClientKind _Kind;
+        bool _InsecureTls;
         CameraConfig _Camera = null;
         ItemSyncObservableCollection<FileEntry> _Files;
 
@@ -90,6 +92,19 @@ namespace FrnRA.Server
                 if (_Kind != value)
                 {
                     _Kind = value;
+                    UpdateState |= eUpdateSate.Url;
+                }
+            }
+        }
+
+        public bool InsecureTls
+        {
+            get => _InsecureTls;
+            set
+            {
+                if (_InsecureTls != value)
+                {
+                    _InsecureTls = value;
                     UpdateState |= eUpdateSate.Url;
                 }
             }

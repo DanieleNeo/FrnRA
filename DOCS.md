@@ -22,10 +22,10 @@ In `FRN/instances/<istanza>/frn.yaml` puoi dichiarare entrambi i client con i ri
 
 ```yaml
 alterfrn:
-	enabled: false
+  enabled: false
   url: "https://alterfrn.ucoz.ru/C7834/AFRNClient.Linux-armv7.r7834.tgz"
 frnnet:
-	enabled: true
+  enabled: true
   url: "https://example.org/Frn.Net-linux-arm.tar.gz"
 camera:
   enabled: false
@@ -38,3 +38,16 @@ camera:
 - **FrnNet:** aggiorna prima il client FrnRA su Armbian. Salva il YAML operativo di FrnNet come `frnnet.yaml` accanto al manifesto `frn.yaml` dell'istanza. Il file mantiene lo stesso nome sul nodo, che esegue `frn.sh gateway frnnet.yaml --hardware --allow-remote`. Il pacchetto deve contenere `install-frn.sh` alla radice; usa solo artefatti fidati perché lo script viene eseguito sul nodo. Il test PTT di Home Assistant resta disponibile solo per AlterFRN finché non viene definita la mappatura FrnNet.
 - Le modifiche alla configurazione del client inattivo sono ignorate; i file comuni continuano a essere distribuiti. Se nessun client o entrambi sono abilitati esplicitamente, il server non distribuisce aggiornamenti per quell'istanza. Il blocco non arresta un processo già in esecuzione sul nodo.
 - I pacchetti in cache sono separati per client e URL, sotto `FRN/cache/alterfrn` e `FRN/cache/frnnet`. Non vengono rimossi automaticamente: per distribuire un nuovo pacchetto usa di preferenza un URL versionato oppure cancella a mano la voce corrispondente.
+
+## Archivi HTTPS interni (1.0.9)
+
+Per un archivio su un server interno con certificato autofirmato o con un nome che non corrisponde all'host nell'URL, aggiungi `insecureTls: true` alla sezione del singolo pacchetto nel `frn.yaml` dell'istanza:
+
+```yaml
+frnnet:
+  enabled: true
+  url: "https://192.168.1.10:446/local/frn/Frn.Net-linux-arm.tar.gz"
+  insecureTls: true
+```
+
+La stessa opzione vale nella sezione `alterfrn`. Di default la verifica TLS rimane attiva. Usa l'eccezione solo per un'origine fidata: senza verifica del certificato qualcuno sulla rete potrebbe sostituire l'archivio. Specifica l'URL finale, perché in questa modalità i redirect non vengono seguiti. La cache di questi download è separata, nella sottocartella `insecure-tls` della cache del client. L'opzione riguarda solo il download del pacchetto FRN da parte del server Home Assistant; non cambia MQTT né l'updater di Armbian.

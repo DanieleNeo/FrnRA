@@ -258,7 +258,7 @@ namespace FrnRA.Server
                         }
                         else if (instance.UpdateState.HasFlag(FrnInstance.eUpdateSate.Url))
                         {
-                            Logger.Log(Logger.eLog.INFO, $"L'URL del nodo {instance.Name} è stato modificato, invio aggiornamento al server");
+                            Logger.Log(Logger.eLog.INFO, $"Pacchetto del nodo {instance.Name} da aggiornare (client, URL o impostazione TLS).");
                             // invio aggiornamento al server
                             sendUpdate = true;
                             //await SendUpdateToClient(instance.Client, instance.Name);
@@ -442,7 +442,7 @@ namespace FrnRA.Server
                 var urlFile = Path.Combine(nodePath, "frn.yaml");
                 var node = _instances.Where(n => n.Name == nodeName).FirstOrDefault();
                 var config = File.Exists(urlFile) ? Utils.Common.GetNodeConfig(urlFile) : null;
-                (FrnClientKind Kind, string Url) package;
+                (FrnClientKind Kind, string Url, bool InsecureTls) package;
                 try
                 {
                     package = (config ?? throw new FormatException("frn.yaml assente o non valido.")).GetActivePackage();
@@ -481,6 +481,7 @@ namespace FrnRA.Server
                     var changedPackage = node.Kind != package.Kind || node.URL != package.Url;
                     node.Kind = package.Kind;
                     node.URL = package.Url;
+                    node.InsecureTls = package.InsecureTls;
                     node.Camera = config.Camera;
                     if (changedPackage)
                         node.Files = new ItemSyncObservableCollection<FileEntry>(nodeFiles.Select(f => new FileEntry { Path = f }).ToList());
@@ -493,7 +494,7 @@ namespace FrnRA.Server
                     foreach (var f in nodeFiles)
                         files.Add(new FileEntry { Path = f });
 
-                    node = new FrnInstance(nodeName, config.Client, package.Url, package.Kind, config.Camera, ParseNodeFileName(urlFile), files);
+                    node = new FrnInstance(nodeName, config.Client, package.Url, package.Kind, package.InsecureTls, config.Camera, ParseNodeFileName(urlFile), files);
                     node.UpdateState = FrnInstance.eUpdateSate.Url;
 
                     node.Devices.Add(new Switch(nodeName, SensorNames.SwitchFRN.Name, SensorNames.SwitchFRN.Type));
@@ -532,11 +533,18 @@ namespace FrnRA.Server
         }
 
         private static readonly HttpClient PackageHttpClient = new();
+        private static readonly HttpClient InsecurePackageHttpClient = new(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+        });
         private readonly SemaphoreSlim _packageCacheLock = new(1, 1);
 
-        async Task<byte[]> GetPackage(FrnClientKind kind, string url)
+        async Task<byte[]> GetPackage(FrnClientKind kind, string url, bool insecureTls)
         {
             var cacheDirectory = Path.Combine(_cachePath, kind == FrnClientKind.FrnNet ? "frnnet" : "alterfrn");
+            if (insecureTls)
+                cacheDirectory = Path.Combine(cacheDirectory, "insecure-tls");
             var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(url)));
             var cacheFile = Path.Combine(cacheDirectory, key + ".lzma");
             await _packageCacheLock.WaitAsync(_cts.Token);
@@ -548,11 +556,14 @@ namespace FrnRA.Server
                 // La cache AlterFRN preesistente resta utilizzabile durante la migrazione.
                 var legacyName = Path.GetFileNameWithoutExtension(new Uri(url).AbsolutePath);
                 var legacyFile = Path.Combine(_cachePath, legacyName + ".lzma");
-                if (kind == FrnClientKind.AlterFrn && !string.IsNullOrEmpty(legacyName) && File.Exists(legacyFile))
+                if (!insecureTls && kind == FrnClientKind.AlterFrn && !string.IsNullOrEmpty(legacyName) && File.Exists(legacyFile))
                     return await File.ReadAllBytesAsync(legacyFile, _cts.Token);
 
                 Logger.Log(Logger.eLog.INFO, $"Download pacchetto {kind} non presente in cache ({legacyName}).");
-                var data = await PackageHttpClient.GetByteArrayAsync(url, _cts.Token);
+                if (insecureTls)
+                    Logger.Log(Logger.eLog.WARNING, $"Verifica del certificato TLS disattivata per il download {kind} da '{new Uri(url).IdnHost}'.");
+                var httpClient = insecureTls ? InsecurePackageHttpClient : PackageHttpClient;
+                var data = await httpClient.GetByteArrayAsync(url, _cts.Token);
                 if (kind == FrnClientKind.AlterFrn)
                     data = Utils.Common.ConvertTgzToZip(data, System.IO.Compression.CompressionLevel.NoCompression);
                 var compressed = LZMA.Encode(data, out var error);
@@ -613,7 +624,7 @@ namespace FrnRA.Server
                 {
                     try
                     {
-                        package = await GetPackage(instance.Kind, instance.URL);
+                        package = await GetPackage(instance.Kind, instance.URL, instance.InsecureTls);
                     }
                     catch (Exception ex) when (ex is IOException or HttpRequestException || ex is OperationCanceledException && !_cts.IsCancellationRequested)
                     {
@@ -668,7 +679,7 @@ namespace FrnRA.Server
             try
             {
                 if (config != null && (string.IsNullOrEmpty(config.Client) ? instance.Name : config.Client) == instance.Client &&
-                    config.GetActivePackage() == (instance.Kind, instance.URL) &&
+                    config.GetActivePackage() == (instance.Kind, instance.URL, instance.InsecureTls) &&
                     (instance.Kind != FrnClientKind.FrnNet || File.Exists(Path.Combine(path, FrnClientFiles.NetConfig))))
                     return true;
             }
