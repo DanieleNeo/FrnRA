@@ -1,6 +1,6 @@
 {
   "name": "FRN Remote Automation",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "slug": "frn_ra",
   "url": "https://github.com/DanieleNeo/FrnRA",
   "description": "Gestisce istanze remote FRN tramite Home Assistant",

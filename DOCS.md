@@ -51,3 +51,9 @@ frnnet:
 ```
 
 La stessa opzione vale nella sezione `alterfrn`. Di default la verifica TLS rimane attiva. Usa l'eccezione solo per un'origine fidata: senza verifica del certificato qualcuno sulla rete potrebbe sostituire l'archivio. Specifica l'URL finale, perché in questa modalità i redirect non vengono seguiti. La cache di questi download è separata, nella sottocartella `insecure-tls` della cache del client. L'opzione riguarda solo il download del pacchetto FRN da parte del server Home Assistant; non cambia MQTT né l'updater di Armbian.
+
+## Pulsante Reboot
+
+Il pulsante riavvia il client FrnRA su Armbian, non il dispositivo. Prima di chiudersi, il client arresta tutte le sessioni FRN che gestisce e che sono in esecuzione, anche se appartengono a istanze diverse da quella del pulsante. Non termina processi avviati fuori dal client. Se una sessione non si arresta, il client resta in esecuzione e registra l'errore.
+
+Con il cron dell'updater attivo, il client viene rilanciato al giro successivo. Le sessioni fermate rimangono spente: per riavviarle, usa lo switch dell'istanza. Questo comportamento richiede il client Armbian aggiornato insieme alla versione 1.0.10.

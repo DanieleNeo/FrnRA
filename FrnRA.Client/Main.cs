@@ -28,6 +28,8 @@ namespace FrnRA.Client
         protected CancellationTokenSource _cts;
         private TaskCompletionSource<bool> _firstStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly HashSet<string> _initializedInstances = new();
+        private int _restartInProgress;
+        private bool RestartInProgress => Volatile.Read(ref _restartInProgress) != 0;
 
         public Main(FrnRA.Comunication.Client mqtt, ClientConfig clientConfig, CancellationTokenSource cts)
         {
@@ -40,25 +42,15 @@ namespace FrnRA.Client
 
         public async Task Start()
         {
-            try
-            {
-                foreach (var process in Process.GetProcesses().Where(s => s.ProcessName.StartsWith("FRNClient")).ToList())
-                {
-                    Logger.Log(Logger.eLog.DEBUG, $"Processo {process.ProcessName} individuato e terminato");
-                    process.Kill();
-                }
-            }
-            catch (Exception e)
-            {
-                Logger.Log(Logger.eLog.FATAL, "Errore non gestito durante kill processo FRNClient già attivo", e);
-            }
-
             /*
              * EVENTI 
              */
 
             _mqtt.OnControlNotifyReceived += async (msg) =>
             {
+                if (RestartInProgress)
+                    return;
+
                 if (!msg.Success)
                 {
                     Logger.Log(Logger.eLog.ERROR, $"Notifica di errore dal server: {msg.Message}");
@@ -92,7 +84,8 @@ namespace FrnRA.Client
                             if (updateFrn && isFrnRunning)
                             {
                                 Logger.Log(Logger.eLog.INFO, $"Istanza '{instance.Name}' in esecuzione, arresto prima di aggiornare i file");
-                                await StopFrnProcess(cmdFrn);
+                                if (!await StopFrnProcess(cmdFrn))
+                                    throw new InvalidOperationException($"Impossibile arrestare '{instance.Name}' prima dell'aggiornamento.");
                             }
 
                             // durante l'aggiornamento disattiva tutti i sensori di istanza
@@ -186,6 +179,9 @@ namespace FrnRA.Client
 
             _mqtt.OnCommandReceived += async (cmd) =>
             {
+                if (RestartInProgress)
+                    return;
+
                 switch (cmd)
                 {
                     case Messages.Switch switchCommand:
@@ -231,11 +227,7 @@ namespace FrnRA.Client
                         switch (button.desc)
                         {
                             case string s when s == SensorNames.ButtonReboot.Name:
-                                Logger.Log(Logger.eLog.DEBUG, "Ricevuto comando Reboot");
-
-                                Logger.Log(Logger.eLog.INFO, "Shutdown processo");
-                                _cts.Cancel();
-
+                                await RestartClientAsync();
                                 break;
                         }
                         break;
@@ -274,6 +266,34 @@ namespace FrnRA.Client
 
             Logger.Log(Logger.eLog.INFO, "Client avviato");
 
+        }
+
+        private async Task RestartClientAsync()
+        {
+            if (Interlocked.CompareExchange(ref _restartInProgress, 1, 0) != 0)
+                return;
+
+            Logger.Log(Logger.eLog.INFO, "Ricevuto comando Reboot: arresto delle sessioni FRN gestite.");
+            var allStopped = false;
+            try
+            {
+                var stops = _mqtt.Instances.Values.Select(instance => StopFrnProcess(
+                    (Messages.Switch)instance.GetCommandFromDesc(SensorNames.SwitchFRN.Name), onlyRunning: true));
+                allStopped = (await Task.WhenAll(stops)).All(stopped => stopped);
+                if (!allStopped)
+                {
+                    Logger.Log(Logger.eLog.ERROR, "Riavvio annullato: non tutte le sessioni FRN sono state arrestate.");
+                    return;
+                }
+
+                Logger.Log(Logger.eLog.INFO, "Sessioni FRN arrestate, chiusura del client.");
+                _cts.Cancel();
+            }
+            finally
+            {
+                if (!allStopped)
+                    Volatile.Write(ref _restartInProgress, 0);
+            }
         }
 
         #region START / STOP PROCESSO FRN
@@ -351,6 +371,9 @@ namespace FrnRA.Client
             await rt.Gate.WaitAsync().ConfigureAwait(false);
             try
             {
+                if (RestartInProgress)
+                    return;
+
                 if (rt.Proc != null && !rt.Proc.HasExited)
                 {
                     Logger.Log(Logger.eLog.WARNING, "Tentativo di avvio di processo {0} già avviato", instance.Name);
@@ -481,113 +504,75 @@ namespace FrnRA.Client
             }
         }
 
-        async Task StopFrnProcess(Messages.Switch command)
+        async Task<bool> StopFrnProcess(Messages.Switch command, bool onlyRunning = false)
         {
             var instance = _mqtt.Instances[command.BaseName];
             var rt = instance.Runtime;
 
-            Process? procToStop = null;
-
             await rt.Gate.WaitAsync().ConfigureAwait(false);
             try
             {
+                var process = rt.Proc;
+                if (onlyRunning && (process == null || process.HasExited))
+                    return true;
+
                 var status = instance.GetStateFromDesc(SensorNames.StateFRN);
                 var pttcmd = instance.GetCommandFromDesc(SensorNames.SwitchPTT.Name);
 
-                if (rt.Proc == null || rt.Proc.HasExited)
+                if (process != null)
                 {
-                    Logger.Log(Logger.eLog.WARNING, "Tentativo di arresto di processo {0} già arrestato", instance.Name);
-                    status.payload = "Stopped";
-                    await _mqtt.PublishCommandState(status).ConfigureAwait(false);
-                    await _mqtt.PublishCommandState(command).ConfigureAwait(false);
-
-                    // Riabilito PTT
-                    try { await _mqtt.PublishDeviceAvailability(pttcmd, instance.Kind == FrnClientKind.AlterFrn ? "online" : "offline", Comunication.Base.eAvailabilityType.SingleSensor).ConfigureAwait(false); } catch { }
-                    return;
-                }
-
-                Logger.Log(Logger.eLog.INFO, "Arresto processo FRN {0}", instance.Name);
-
-                // Marca stop gestito: blocca watchdog
-                rt.Stopping = true;
-
-                // Lavoro su copia locale, fuori lock
-                procToStop = rt.Proc;
-            }
-            finally
-            {
-                rt.Gate.Release();
-            }
-
-            // Kill/Wait fuori dal gate
-            try
-            {
-                var finished = false;
-
-                if (OperatingSystem.IsLinux())
-                {
-                    try { LibC.kill(procToStop!.Id, LibC.SIGTERM); } catch { }
-
-                    var waitTask = procToStop!.WaitForExitAsync();
-                    finished = await Task.WhenAny(waitTask, Task.Delay(TimeSpan.FromSeconds(2))).ConfigureAwait(false) == waitTask;
-                }
-
-                if (!finished && procToStop != null && !procToStop.HasExited)
-                {
-                    try { procToStop.Kill(entireProcessTree: true); }
-                    catch { try { procToStop.Kill(); } catch { } }
-
-                    try { await procToStop.WaitForExitAsync().ConfigureAwait(false); } catch { }
-                }
-
-                // pid file best effort
-                var pidFile = "/tmp/" + instance.Name + "/frnclient.pid";
-                try { if (File.Exists(pidFile)) File.Delete(pidFile); } catch { }
-            }
-            catch { }
-
-            // Cleanup coordinato
-            await rt.Gate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                var status = instance.GetStateFromDesc(SensorNames.StateFRN);
-                var pttcmd = instance.GetCommandFromDesc(SensorNames.SwitchPTT.Name);
-
-                // Se nel frattempo è partito un altro processo, non toccarlo
-                if (ReferenceEquals(rt.Proc, procToStop))
-                {
-                    try { rt.LogCts?.Cancel(); } catch { }
-                    try
+                    rt.Stopping = true;
+                    if (!process.HasExited)
                     {
-                        if (rt.TailTask != null)
-                            await Task.WhenAny(rt.TailTask, Task.Delay(500)).ConfigureAwait(false);
-                    }
-                    catch { }
+                        Logger.Log(Logger.eLog.INFO, "Arresto processo FRN {0}", instance.Name);
+                        if (OperatingSystem.IsLinux() && LibC.kill(process.Id, LibC.SIGTERM) == 0)
+                        {
+                            using var gracePeriod = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                            try { await process.WaitForExitAsync(gracePeriod.Token).ConfigureAwait(false); }
+                            catch (OperationCanceledException) when (gracePeriod.IsCancellationRequested) { }
+                        }
 
-                    try { rt.LogCts?.Dispose(); } catch { }
+                        if (!process.HasExited)
+                        {
+                            try { process.Kill(entireProcessTree: true); }
+                            catch (InvalidOperationException) when (process.HasExited) { }
+                            using var exitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                            await process.WaitForExitAsync(exitTimeout.Token).ConfigureAwait(false);
+                        }
+                    }
+
+                    rt.LogCts?.Cancel();
+                    if (rt.TailTask != null)
+                        await Task.WhenAny(rt.TailTask, Task.Delay(500)).ConfigureAwait(false);
+                    rt.LogCts?.Dispose();
                     rt.LogCts = null;
                     rt.TailTask = null;
-
-                    try { rt.Proc?.Dispose(); } catch { }
+                    process.Dispose();
                     rt.Proc = null;
 
-                    // STOP completato
-                    rt.Stopping = false;
+                    var pidFile = Path.Combine(Path.GetTempPath(), instance.Name, "frnclient.pid");
+                    try { if (File.Exists(pidFile)) File.Delete(pidFile); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Logger.Log(Logger.eLog.WARNING, $"Impossibile rimuovere il PID file di '{instance.Name}'.", ex);
+                    }
                 }
 
-                //status.payload = "Stopped";
-                //await _mqtt.PublishCommandState(status).ConfigureAwait(false);
-                //await _mqtt.PublishCommandState(command).ConfigureAwait(false);
-
+                status.payload = "Stopped";
+                command.payload = "OFF";
+                await _mqtt.PublishCommandState(status).ConfigureAwait(false);
+                await _mqtt.PublishCommandState(command).ConfigureAwait(false);
+                await _mqtt.PublishDeviceAvailability(pttcmd, instance.Kind == FrnClientKind.AlterFrn ? "online" : "offline", Comunication.Base.eAvailabilityType.SingleSensor).ConfigureAwait(false);
+                return true;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException or AggregateException or NotSupportedException)
             {
-                Logger.Log(Logger.eLog.FATAL, "Errore durante l'arresto del processo FRN", ex);
-                command.payload = "ON";
-                try { await _mqtt.PublishCommandState(command).ConfigureAwait(false); } catch { }
+                Logger.Log(Logger.eLog.ERROR, $"Errore durante l'arresto della sessione FRN '{instance.Name}'.", ex);
+                return false;
             }
             finally
             {
+                rt.Stopping = false;
                 rt.Gate.Release();
             }
         }
@@ -666,7 +651,7 @@ namespace FrnRA.Client
                 await _mqtt.PublishCommandState(command).ConfigureAwait(false);
 
                 // Watchdog: solo se NON era stop gestito
-                if (!wasManagedStop && rt.WatchdogEnabled)
+                if (!wasManagedStop && rt.WatchdogEnabled && !RestartInProgress)
                 {
                     await MaybeScheduleWatchdogRestartAsync(
                         instance: instance,
